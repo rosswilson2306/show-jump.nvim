@@ -57,8 +57,8 @@ local get_current_line_blame_commit = function()
 	end
 
 	local origin_filename
-	for _, line in ipairs(blame_output) do
-		local name = line:match("^filename (.+)$")
+	for _, output_line in ipairs(blame_output) do
+		local name = output_line:match("^filename (.+)$")
 		if name then
 			origin_filename = name
 		end
@@ -67,10 +67,43 @@ local get_current_line_blame_commit = function()
 	return {
 		commit_hash = commit_hash,
 		origin_line = tonumber(origin_line),
-		-- TODO: check whether this needs to be escaped of special chars
 		origin_filename = origin_filename,
-		-- filepath = escaped_filepath,
 	}
+end
+
+local find_line_in_show_output = function(show_output, filename, target_line)
+	local in_file = false -- are we inside the right file's diff
+	local new_line = nil -- current new-file line number (nil = not in a hunk yet)
+
+	for i, line in ipairs(show_output) do
+		if line:match("^diff ") then
+			in_file = false
+			new_line = nil
+		elseif line:match("^%+%+%+ ") then
+			local trimmed = line:sub(5)
+
+			if trimmed == string.format("b/%s", filename) then
+				in_file = true
+			end
+		elseif in_file then
+			local start = line:match("^@@ %-%d+,?%d* %+(%d+)")
+
+			if start then
+				new_line = tonumber(start)
+			elseif new_line then
+				local prefix = line:sub(1, 1)
+
+				if prefix == "+" or prefix == " " or line == "" then
+					if new_line == target_line then
+						return i
+					end
+					new_line = new_line + 1
+				end
+			end
+		end
+	end
+
+	return nil -- not found
 end
 
 M.show_commit = function()
@@ -81,7 +114,8 @@ M.show_commit = function()
 	end
 
 	local commit_hash = result.commit_hash
-	local filepath = result.filepath
+	local origin_line = result.origin_line
+	local origin_filename = result.origin_filename
 
 	local show_cmd = string.format("git show %s", commit_hash)
 	local show_output = vim.fn.systemlist(show_cmd)
@@ -108,6 +142,13 @@ M.show_commit = function()
 
 	vim.api.nvim_buf_set_lines(show_buf, 0, -1, false, show_output)
 	vim.api.nvim_win_set_buf(0, show_buf)
+
+	local target = find_line_in_show_output(show_output, origin_filename, origin_line)
+
+	if target then
+		vim.api.nvim_win_set_cursor(0, { target, 0 }) -- { row, col }
+		vim.cmd("normal! zz") -- centre window
+	end
 end
 
 M._contains_only_char = contains_only_char
