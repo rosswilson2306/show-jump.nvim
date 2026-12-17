@@ -27,6 +27,10 @@ local function escape_filepath(filepath)
 	return filepath:gsub("([%^%$%(%)%%%.%[%]%*%+%?])", "\\%1")
 end
 
+local escape_winbar = function(str)
+	return (str:gsub("%%", "%%%%"))
+end
+
 local get_current_line_blame_commit = function()
 	local git_dir = vim.fn.system("git rev-parse --show-toplevel")
 
@@ -57,10 +61,26 @@ local get_current_line_blame_commit = function()
 	end
 
 	local origin_filename
+	local commit_author
+	local commit_time
+	local commit_summary
 	for _, output_line in ipairs(blame_output) do
 		local name = output_line:match("^filename (.+)$")
+		local author = output_line:match("^author (.+)$")
+		local author_time = output_line:match("^author%-time (%d+)$")
+		local summary = output_line:match("^summary (.+)$")
+
 		if name then
 			origin_filename = name
+		end
+		if author then
+			commit_author = author
+		end
+		if author_time then
+			commit_time = author_time
+		end
+		if summary then
+			commit_summary = summary
 		end
 	end
 
@@ -68,6 +88,9 @@ local get_current_line_blame_commit = function()
 		commit_hash = commit_hash,
 		origin_line = tonumber(origin_line),
 		origin_filename = origin_filename,
+		commit_author = commit_author,
+		commit_time = commit_time,
+		commit_summary = commit_summary,
 	}
 end
 
@@ -114,8 +137,6 @@ M.show_commit = function()
 	end
 
 	local commit_hash = result.commit_hash
-	local origin_line = result.origin_line
-	local origin_filename = result.origin_filename
 
 	local show_cmd = string.format("git show %s", commit_hash)
 	local show_output = vim.fn.systemlist(show_cmd)
@@ -143,7 +164,24 @@ M.show_commit = function()
 	vim.api.nvim_buf_set_lines(show_buf, 0, -1, false, show_output)
 	vim.api.nvim_win_set_buf(0, show_buf)
 
-	local target = find_line_in_show_output(show_output, origin_filename, origin_line)
+	local short_hash = commit_hash:sub(1, 7)
+	local date = os.date("%Y-%m-%d", tonumber(result.commit_time))
+
+	vim.wo[0][0].winbar = table.concat({
+		" %#Identifier#",
+		short_hash,
+		"%*",
+		"  %#Title#",
+		escape_winbar(result.commit_author),
+		"%*",
+		"  %#Comment#",
+		date,
+		"%*",
+		"  %<",
+		escape_winbar(result.commit_summary),
+	})
+
+	local target = find_line_in_show_output(show_output, result.origin_filename, result.origin_line)
 
 	if target then
 		vim.api.nvim_win_set_cursor(0, { target, 0 }) -- { row, col }
